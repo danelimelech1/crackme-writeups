@@ -101,6 +101,6 @@ If the function is reversible we can split the path in two:
 
 - **Second half (backward):** Walk halfway back from the `TARGET` (n/2 steps), and at each step ask: *"Is the value I just reached already in the first half's table?"*
 
-<img width="975" height="368" alt="image" src="https://github.com/user-attachments/assets/359bde85-f0fd-468e-b6fb-15de257421c2" />
+![Brute Force vs. Meet in the Middle](./assets/route-demo-recording.gif)
 
 ![Brute Force vs. Meet in the Middle](./assets/route-demo-recording.gif)
