@@ -1,3 +1,7 @@
+## Challenge Overview
+
+Challenge: [Crackmes.one — 68a2074a8fac2855fe6fb69c](https://crackmes.one/crackme/68a2074a8fac2855fe6fb69c)
+
 `crackme.exe` reads a line from standard input, hashes it, and compares the
 result with a hardcoded hash. If the hashes match, it prints `Access granted!`.
 
@@ -160,6 +164,8 @@ constexpr uint32_t SEED = 0xA5A5A5A5;
 constexpr uint32_t TARGET = 0x4262D2E9;
 constexpr uint32_t MULT = 31;          
 constexpr uint32_t MODINV = 3186588639;
+constexpr std::string_view CHARSET =
+    " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
 ```
 
 Define `inline` helper functions (`hash_forward` and `hash_backward`) to step the 32-bit hash forward and backward by one byte. 
@@ -175,12 +181,21 @@ inline uint32_t hash_backward(uint32_t h, uint8_t c)
 { 
     return (h - c) * MODINV;                           
 }
+
+// Compute the full hash of a string from SEED to verify candidate matches.
+inline uint32_t calc_hash(const std::string& s) 
+{ 
+    uint32_t res = SEED;  
+    for (unsigned char c : s)             
+        res = hash_forward(res, c);
+    return res;
+}
 ```
 
 Build the forward BFS table (`build_forward_map`) that expands layer by layer from `SEED` up to `max_len`, keeping only the final-layer hashes and their prefixes in a map with pre-allocated capacity to cut reallocations.
 
 ```cpp
-std::unordered_map<uint32_t, std::string> build_forward_map(int max_len, const std::string& charset) 
+std::unordered_map<uint32_t, std::string> build_forward_map(int max_len) 
 {
 	// Final map: midpoint hash -> prefix of exact length max_len
 	std::unordered_map<uint32_t, std::string> fwd; 
@@ -195,7 +210,7 @@ std::unordered_map<uint32_t, std::string> build_forward_map(int max_len, const s
         std::vector<std::pair<uint32_t, std::string>> next_frontier; 
 
         // Pre-allocate to reduce reallocations
-        next_frontier.reserve(frontier.size() * charset.size()); 
+        next_frontier.reserve(frontier.size() * CHARSET.size()); 
 
         // True only on the final depth (e.g., 3rd char)
         const bool is_last_layer = (depth == max_len - 1); 
@@ -205,7 +220,7 @@ std::unordered_map<uint32_t, std::string> build_forward_map(int max_len, const s
 
         for (const auto& [h, s] : frontier) 
         { // Iterate over current layer states
-            for (unsigned char c : charset) 
+            for (unsigned char c : CHARSET) 
             { // Try every allowed character
                 uint32_t nh = hash_forward(h, c); // Advance hash by one character
                 std::string ns = s + static_cast<char>(c); // Append character to build next prefix
@@ -224,4 +239,88 @@ std::unordered_map<uint32_t, std::string> build_forward_map(int max_len, const s
     return fwd;
 }
 ```
+
+Add `solve_mitm` to run the Meet-in-the-Middle search: build the forward table, check direct matches, then run backward BFS from `TARGET` with full hash verification on hits.
+
+```cpp
+bool solve_mitm(int max_fwd, int max_bwd, std::string& out) 
+{
+    // Prebuild forward lookup table
+    auto fwd = build_forward_map(max_fwd); 
+
+    // Check direct matches without backward steps
+    for (const auto& [h, s] : fwd) 
+    {                
+        if (h == TARGET && calc_hash(s) == TARGET) 
+        { 
+            out = s;                                
+            return true;                            
+        }
+    }
+
+    // Start backward BFS from TARGET
+    std::vector<std::pair<uint32_t, std::string>> frontier = { {TARGET, ""} }; 
+
+    // Step backward layer by layer
+    for (int depth = 0; depth < max_bwd; ++depth) 
+    { 
+        // Previous-layer states
+        std::vector<std::pair<uint32_t, std::string>> next_frontier;   
+
+        // Preallocate to cut reallocations
+        next_frontier.reserve(frontier.size() * CHARSET.size());       
+
+        for (const auto& [h, suffix] : frontier) 
+        { // Iterate current backward states
+            for (unsigned char c : CHARSET) 
+            {  // Try each predecessor char
+                uint32_t prev_h = hash_backward(h, c); // Step hash backward
+
+                // Prepend char since backward BFS builds suffix in reverse order
+                std::string new_suffix = static_cast<char>(c) + suffix; 
+
+                // Look up midpoint in forward table
+                auto it = fwd.find(prev_h);   
+
+                if (it != fwd.end()) 
+                { // Potential meet-in-the-middle hit             
+                    std::string candidate = it->second + new_suffix; 
+                    if (calc_hash(candidate) == TARGET) 
+                    { // Full collision check
+                        out = std::move(candidate); 
+                        return true; 
+                    }
+                }
+
+                // Queue for next depth
+                next_frontier.emplace_back(prev_h, std::move(new_suffix)); 
+            }
+        }
+
+        // Advance to previous layer
+        frontier = std::move(next_frontier);
+    }
+
+    return false; 
+}
+```
+Run the MITM search from main with depth 3 in both directions and print the collision if found:
+
+```cpp
+int main()
+{
+    std::string solution; 
+    if (solve_mitm(3, 3, solution)) 
+        std::cout << "Found: " << solution << std::endl;
+    else 
+        std::cout << "No match in given depth/charset." << std::endl;
+	return 0;
+}
+```
+
+Running the MITM solver outputs the candidate input c{p2;%, which passes crackme.exe and prints "Access granted".
+
+<img width="977" height="509" alt="image" src="https://github.com/user-attachments/assets/571efadc-80f1-4ad2-83e9-399f80377e79" />
+
+
 
