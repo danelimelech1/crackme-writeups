@@ -101,6 +101,8 @@ If the function is reversible we can split the path in two:
 
 - **Second half (backward):** Walk halfway back from the `TARGET` (n/2 steps), and at each step ask: *"Is the value I just reached already in the first half's table?"*
 
-![Brute Force vs. Meet in the Middle](./assets/route-demo-recording.gif)
+Think of it like getting from **home** (`SEED`) to **work** (`TARGET`) in 6 steps:
 
-![Brute Force vs. Meet in the Middle](./assets/route-demo-recording.gif)
+![Brute Force vs. Meet in the Middle](./assets/route-search-city-map.gif)
+
+Instead of searching the full 6-step tree, we only explore two 3-step halves and stitch them at the meeting point.
