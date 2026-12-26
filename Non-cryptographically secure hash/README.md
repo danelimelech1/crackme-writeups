@@ -1,5 +1,3 @@
-## Challenge overview
-
 `crackme.exe` reads a line from standard input, hashes it, and compares the
 result with a hardcoded hash. If the hashes match, it prints `Access granted!`.
 
@@ -106,3 +104,124 @@ Think of it like getting from **home** (`SEED`) to **work** (`TARGET`) in 6 step
 ![Brute Force vs. Meet in the Middle](./assets/route-search-city-map.gif)
 
 Instead of searching the full 6-step tree, we only explore two 3-step halves and stitch them at the meeting point.
+
+## How do we go backward? (Undoing the last step)
+
+Our moving forward update is this line:
+
+```cpp
+res = 31 * res + *(str++);
+```
+
+In other words:
+
+<img width="397" height="60" alt="image" src="https://github.com/user-attachments/assets/97017490-51d9-45ae-92d5-9bab6ae9a5a8" />
+
+Sם Moving forward is straightforward, but how do we go backward?
+
+When we move forward, the operation does two things in this order:
+
+- Multiply by 31
+
+- Add the character 'c'
+
+To go backward and get back to the previous value, we simply do the opposite operations in reverse order:
+
+- Subtract the character 'c'
+- "Divide" by 31
+
+
+## The problem with division (and what we do instead)
+
+In regular math, dividing by 31 is easy.
+However, because we are working in 32-bit (modulo 2^32 - numbers "wrap around" when they pass the maximum value), we can't just divide by 31, because it doesn't divide evenly and breaks the 32-bit wrap-around.
+
+So instead of dividing by 31, we multiply by the modular inverse of 31 (just like in regular math, dividing by 2 is the same as multiplying by half 0.5).
+Because 31 is an odd number (coprime to 2^32), there is one unique number that gives exactly 1 when multiplied by 31 (mod 2^32)
+
+<img width="387" height="65" alt="image" src="https://github.com/user-attachments/assets/5771f4de-555c-4052-8851-a61f9bc43582" />
+
+So multiplying by 3,186,588,639 perfectly cancels out multiplying by 31.
+
+We compute the modular inverse using the [Extended Euclidean Algorithm](https://en.wikipedia.org/wiki/Extended_Euclidean_algorithm#Modular_integers) (if the result is negative, we add 2^32 to wrap it into a positive).
+
+So the formula for stepping backward is:
+
+<img width="567" height="67" alt="image" src="https://github.com/user-attachments/assets/f8e75223-2add-4b2c-86cd-40a0a223bb87" />
+
+## Implementation (C++)
+
+Now that we have the modular inverse of `31` modulo 2^32 and the exact formulas for stepping forward and backward, we can translate the Meet-in-the-Middle (MITM) search into a code.
+
+Define the hash parameters as compile-time constants:
+
+```cpp
+constexpr uint32_t SEED = 0xA5A5A5A5;  
+constexpr uint32_t TARGET = 0x4262D2E9;
+constexpr uint32_t MULT = 31;          
+constexpr uint32_t MODINV = 3186588639;
+```
+
+Define `inline` helper functions (`hash_forward` and `hash_backward`) to step the 32-bit hash forward and backward by one byte. 
+Marking them `inline` hints the compiler to expand their bodies at the call site instead of paying function-call overhead, which is worthwhile when they run millions of times during the search.
+
+```cpp
+inline uint32_t hash_forward(uint32_t h, uint8_t c) 
+{ 
+    return h * MULT + c;                              
+}
+
+inline uint32_t hash_backward(uint32_t h, uint8_t c) 
+{ 
+    return (h - c) * MODINV;                           
+}
+```
+
+Build the forward BFS table (`build_forward_map`) that expands layer by layer from `SEED` up to `max_len`, keeping only the final-layer hashes and their prefixes in a map with pre-allocated capacity to cut reallocations.
+
+```cpp
+std::unordered_map<uint32_t, std::string> build_forward_map(int max_len, const std::string& charset) 
+{
+	// Final map: midpoint hash -> prefix of exact length max_len
+	std::unordered_map<uint32_t, std::string> fwd; 
+
+	// Current BFS layer of (hash, prefix)
+	std::vector<std::pair<uint32_t, std::string>> frontier = { {SEED, ""} };
+
+    // Expand layer by layer up to max_len
+    for (int depth = 0; depth < max_len; ++depth)
+    {
+        // Next BFS layer
+        std::vector<std::pair<uint32_t, std::string>> next_frontier; 
+
+        // Pre-allocate to reduce reallocations
+        next_frontier.reserve(frontier.size() * charset.size()); 
+
+        // True only on the final depth (e.g., 3rd char)
+        const bool is_last_layer = (depth == max_len - 1); 
+
+        if (is_last_layer) 
+            fwd.reserve(next_frontier.capacity()); // Optional hint to reduce rehashes on final insert
+
+        for (const auto& [h, s] : frontier) 
+        { // Iterate over current layer states
+            for (unsigned char c : charset) 
+            { // Try every allowed character
+                uint32_t nh = hash_forward(h, c); // Advance hash by one character
+                std::string ns = s + static_cast<char>(c); // Append character to build next prefix
+
+                if (is_last_layer) // Store only prefixes of exact length max_len in fwd
+                    fwd.try_emplace(nh, ns); 
+                else // Keep exploring intermediate layers
+                    next_frontier.emplace_back(nh, std::move(ns)); 
+            }
+        }
+
+        if (!is_last_layer) 
+            frontier = std::move(next_frontier); // Move to next BFS layer
+        
+    }
+    return fwd;
+}
+```
+
