@@ -159,5 +159,43 @@ So the thread clearly doesn’t affect the key. We still need to figure out how 
 Let’s go back to where the thread’s entry point address is pushed onto the stack.
 
 I thought about patching the EXE so that the thread wouldn’t be created.\
-But then I realized I’d need to deal with the rest of the code and keep the stack intact, which could be time-consuming and tedious.\
-So I left thread creation intact and replaced its function with a simple return.
+But then I realized I’d need to deal with structures and parameters expecting a handle or TID and keep the stack intact.\
+So I left thread creation and replaced its function with a simple return.
+
+We only need one byte for retn, so we'll overwrite a byte of alignment padding.\
+It's never executed or referenced, and since we're replacing a byte rather than inserting one, nothing shifts.
+
+<img width="516" height="20" alt="image" src="https://github.com/user-attachments/assets/c4b56506-3580-4904-9864-2e224bb30d14" />
+
+
+Right Click -> Undefine\
+Edit -> Patch program -> Change byte...
+
+<img width="765" height="184" alt="image" src="https://github.com/user-attachments/assets/93c4812e-4e69-4a19-b1a3-074e2a84e6bb" />
+
+Replace the first byte (CC) with C3, the opcode for retn.\
+Then right-click it and choose Code (or press C), and IDA will display it as retn.\
+Now we need to tell IDA to treat this code as a function rather than just a single instruction by (Right click -> Create function...) or press P.\
+At first, the function will appear collapsed. Press Ctrl + Numpad + to expand it:
+
+<img width="499" height="48" alt="image" src="https://github.com/user-attachments/assets/5aa44cb5-f02a-4eb6-9be4-74ac779a5bda" />
+
+Now we need to see how we replace the function's address on the stack upon entry.\
+Let's go back to it, and go to Options → General... → Number of opcode bytes, and set it to 6 (How many opcode bytes IDA shows per line)
+
+<img width="571" height="17" alt="image" src="https://github.com/user-attachments/assets/bb044108-0c07-4a5d-9e32-c6748dd0e683" />
+
+The push instruction takes 5 bytes: 1 opcode byte, then 4 bytes for the address of the function the thread runs.\
+The current function's address is 0x00643730 (we read it right to left because it's stored in little-endian).\
+We need to change the right 4 bytes to our address (0x0064372F) so again with 'Change byte...' (in my case is just replace 30 with 2F):
+
+<img width="566" height="17" alt="image" src="https://github.com/user-attachments/assets/e36a2db7-c2a0-4f1a-b871-195e9ae1f202" />
+
+
+Right now the changes only exist in IDA's database and haven't been applied to the exe file yet.\
+Go to Edit → Patch program → Apply patches to input file.\
+Changes like this are delicate, so if you're not fully sure what you're doing, it's a good idea to keep a backup as well.
+
+When you try to run again with IDA, two warnings will pop up.
+They're basically saying the same thing: what IDA shows no longer perfectly matches the real file/process, since you patched it.
+Both are expected, just check "Don't display this message again" and click OK.
