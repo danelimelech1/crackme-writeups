@@ -110,4 +110,54 @@ And then on IsDebuggerPresent to catch where the program tries to detect the deb
 
 <img width="703" height="93" alt="image" src="https://github.com/user-attachments/assets/41f04082-13dc-4b38-8881-08a9ed0712c7" />
 
+After running the program in debug mode, I hit IsDebuggerPresent without ever hitting the thread breakpoint,\
+even though the creation code already ran, probably because the main thread got there before the new thread started.\
 
+It's good to know that spawning a thread (especially a detached one) is just a request to the [OS scheduler](https://learn.microsoft.com/en-us/windows/win32/procthread/scheduling).\
+Windows picks what runs next based on priorities, so main can hit IsDebuggerPresent first.
+
+The anti-debug is pretty simple, you can just advance EIP to the state where it doesn't detect a debugger.
+
+<img width="850" height="478" alt="image" src="https://github.com/user-attachments/assets/4ad45c94-101e-48a7-9818-5f851a63a402" />
+
+I skipped the call to notify_debugger to avoid the pause that occurs when the exception is reported to the debugger.\
+When the program runs without a debugger, Windows looks for an exception handler within the application.\
+If the exception goes unhandled, Windows applies its default behavior for that type of exception.
+
+I then resumed normal execution until hitting the thread breakpoint, then found it in IDA's Threads window and suspended it:
+
+<img width="608" height="362" alt="image" src="https://github.com/user-attachments/assets/2452d9c9-eaee-4edb-96bf-5e38c41e6ea1" />
+
+I resumed execution, and the app loaded properly and responded to the submit button.
+
+<img width="576" height="301" alt="image" src="https://github.com/user-attachments/assets/81d33ae6-e0d5-4a81-bb99-3b792468c87f" />
+
+Now I wondered if maybe the thread performs some operations related to the key that we need to enter, and then we need to fix it somehow.\
+I chose to look into the key validation and see what determines the success or failure message and trace where those values come from.\
+Easy enough: located the string in View -> Strings and followed the xrefs to the functions calling the error prompt.
+
+Looking around, I spotted this interesting section:
+
+<img width="678" height="271" alt="image" src="https://github.com/user-attachments/assets/962c5432-f668-4091-acf2-1971f84e24f5" />
+
+It seems to compare bytes at [EAX] and [ECX], advancing both pointers until a null terminator.\
+I set a breakpoint to check the initial values of EAX and ECX before entering the loop.\
+
+I repeated the earlier steps, type some key (1234), and found our input at the address stored in EAX:
+
+<img width="469" height="18" alt="image" src="https://github.com/user-attachments/assets/9c745c5f-4d8b-4c5a-95ad-6e7b53267dcd" />
+
+At the address stored in ECX, I found the following:
+
+<img width="540" height="59" alt="image" src="https://github.com/user-attachments/assets/325fbc9b-cb74-4a93-a961-cb5a68ce8f83" />
+
+This looked like the key. I've entered it, and got the following result:
+
+<img width="640" height="203" alt="image" src="https://github.com/user-attachments/assets/38187046-226a-4f0e-b846-5d057f8d84f3" />
+
+So the thread clearly doesn’t affect the key. We still need to figure out how to handle it so the program can run without closing.\
+Let’s go back to where the thread’s entry point address is pushed onto the stack.
+
+I thought about patching the EXE so that the thread wouldn’t be created.\
+But then I realized I’d need to deal with the rest of the code and keep the stack intact, which could be time-consuming and tedious.\
+So I left thread creation intact and replaced its function with a simple return.
