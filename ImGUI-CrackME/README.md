@@ -66,3 +66,48 @@ Here, the code is 32-bit x86, so each pointer in the table takes up 4 bytes:
 
 which puts offset 0x40 (64 bytes) at index 16 ([CreateDevice](https://learn.microsoft.com/en-us/windows/win32/api/d3d9helper/nf-d3d9helper-idirect3d9-createdevice)).\
 It is usually located in a read-only data section in the module that implements the interface, for example d3d9.dll
+
+From here, the code moves on to:
+
+<img width="704" height="391" alt="image" src="https://github.com/user-attachments/assets/054555b1-6855-4231-bd87-a9ea7afc3559" />
+
+The first call, which I renamed ImGuiInit, sets up ImGui for Win32 and DirectX 9 that we saw earlier.\
+Next, we push a function address onto the stack, initialize a few globals, and make a call.
+
+Based on the _Thrd_detach call that follows, this looks like a std::thread implementation.\
+We can verify this by looking inside the call (sub_643DF0):
+
+<img width="1015" height="378" alt="image" src="https://github.com/user-attachments/assets/3ec4e22f-ea72-4067-97cb-915f356a1ed1" />
+
+
+and the source code of std::thread constructor:
+
+<img width="1006" height="111" alt="image" src="https://github.com/user-attachments/assets/a2cf473b-38f2-4e4f-80fa-7213fadfde5f" /> \
+
+<img width="1127" height="334" alt="image" src="https://github.com/user-attachments/assets/81b650b1-399c-4bae-9ba7-576947b4231a" />
+
+So we have a function that runs sub_643730 on its own thread,\
+and then uses thread detach which lets the thread run on its own in the background without waiting for it to finish.
+
+Now let's see what happens in there, scroll down a little bit to this section:
+
+<img width="788" height="601" alt="image" src="https://github.com/user-attachments/assets/df6c4e72-d1e4-4235-9339-ecbbe8fe0841" />
+
+At first I suspected the exit path below because of the exit code 1, but its MessageBox never showed, so probably not the crash.\
+Reaching that branch requires file creation to succeed which never happens because the operating system doesn't allow characters like:
+
+<img width="391" height="74" alt="image" src="https://github.com/user-attachments/assets/43c5f551-7648-456f-bbfb-3eeddddd7bf2" />
+
+So renaming the file won't help us here, leaving us to check what's happening with the calls to the upper functions.\
+I took a quick look at them, they're pretty long and do some bitwise operations.\
+So before diving in, I figured it's smarter to confirm the crash actually comes from the thread./
+
+I put a breakpoint on the first line the thread runs to catch its creation:
+
+<img width="681" height="107" alt="image" src="https://github.com/user-attachments/assets/72079618-f5ab-4207-b4bc-1c5e90b4f62a" />
+
+And then on IsDebuggerPresent to catch where the program tries to detect the debugger:
+
+<img width="703" height="93" alt="image" src="https://github.com/user-attachments/assets/41f04082-13dc-4b38-8881-08a9ed0712c7" />
+
+
